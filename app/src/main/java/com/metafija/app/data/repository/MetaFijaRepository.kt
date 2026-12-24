@@ -56,25 +56,37 @@ class MetaFijaRepository(
         } else {
             emptyList()
         }
+        val safeTarget = if (isComposite) {
+            validSubs.sumOf { it.targetAmount }
+        } else {
+            targetAmount.coerceAtLeast(0.0)
+        }
+        val safeInitialSaved = if (isComposite) {
+            0.0
+        } else {
+            initialSaved.coerceIn(0.0, safeTarget)
+        }
+
         val entity = GoalEntity(
             name = name.trim(),
             category = category.label,
             currency = currency.code,
             priority = priority.label,
             deadlineEpochDay = deadlineEpochDay,
-            targetAmount = if (isComposite) validSubs.sumOf { it.targetAmount } else targetAmount,
-            currentAmount = if (isComposite) 0.0 else initialSaved.coerceAtLeast(0.0),
+            targetAmount = safeTarget,
+            currentAmount = safeInitialSaved,
             iconKey = iconKey,
             imageUri = imageUri,
             isComposite = isComposite && validSubs.isNotEmpty()
         )
-        val subEntities = validSubs.map {
+        val subEntities = validSubs.map { sub ->
+            val subSaved = sub.initialSaved.coerceIn(0.0, sub.targetAmount)
             SubGoalEntity(
                 goalId = 0,
-                name = it.name.trim(),
-                targetAmount = it.targetAmount,
-                currentAmount = it.initialSaved.coerceAtLeast(0.0),
-                isCompleted = it.initialSaved >= it.targetAmount
+                name = sub.name.trim(),
+                targetAmount = sub.targetAmount,
+                currentAmount = subSaved,
+                isCompleted = subSaved >= sub.targetAmount
             )
         }
         return goalDao.insertGoalWithSubGoals(entity, subEntities)
@@ -86,9 +98,9 @@ class MetaFijaRepository(
         amount: Double,
         currency: CurrencyType,
         note: String = ""
-    ) {
-        if (amount <= 0.0) return
-        goalDao.recordContribution(
+    ): Boolean {
+        if (amount <= 0.0) return false
+        return goalDao.recordContributionSafely(
             goalId = goalId,
             subGoalId = subGoalId,
             amount = amount,

@@ -88,10 +88,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private data class AbonoTarget(
-    val goalId: Long,
-    val subGoalId: Long?,
-    val title: String,
-    val currency: CurrencyType
+    val goalWithSubGoals: GoalWithSubGoals,
+    val initialSubGoalId: Long?
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -274,18 +272,14 @@ fun GoalsScreen(
                         },
                         onAbonarGoal = {
                             abonoTarget = AbonoTarget(
-                                goalId = item.goal.id,
-                                subGoalId = null,
-                                title = item.goal.name,
-                                currency = item.currencyType
+                                goalWithSubGoals = item,
+                                initialSubGoalId = null
                             )
                         },
                         onAbonarSubGoal = { sub ->
                             abonoTarget = AbonoTarget(
-                                goalId = item.goal.id,
-                                subGoalId = sub.id,
-                                title = "${item.goal.name} · ${sub.name}",
-                                currency = item.currencyType
+                                goalWithSubGoals = item,
+                                initialSubGoalId = sub.id
                             )
                         },
                         onDeleteClick = { goalToDelete = item }
@@ -317,8 +311,14 @@ fun GoalsScreen(
             AbonoBottomSheetContent(
                 target = target,
                 bcvRate = uiState.bcvRate,
-                onConfirm = { amount, note ->
-                    onAddContribution(target.goalId, target.subGoalId, amount, target.currency, note)
+                onConfirm = { chosenSubGoalId, amount, note ->
+                    onAddContribution(
+                        target.goalWithSubGoals.goal.id,
+                        chosenSubGoalId,
+                        amount,
+                        target.goalWithSubGoals.currencyType,
+                        note
+                    )
                     abonoTarget = null
                 },
                 onCancel = { abonoTarget = null }
@@ -642,7 +642,7 @@ private fun GoalCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    if (!item.hasSubGoals) {
+                    if (!item.isCompleted) {
                         Surface(
                             onClick = onAbonarGoal,
                             color = AccentEmerald.copy(alpha = 0.14f),
@@ -657,6 +657,13 @@ private fun GoalCard(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
+                    } else {
+                        Text(
+                            text = "✓ Completada",
+                            color = AccentEmerald,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -720,16 +727,25 @@ private fun SubGoalRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "+ Abonar",
-                    color = AccentEmerald,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onAbonar() }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                if (remaining > 0.0001) {
+                    Text(
+                        text = "+ Abonar",
+                        color = AccentEmerald,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onAbonar() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                } else {
+                    Text(
+                        text = "✓ Lista",
+                        color = AccentEmerald,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
             MinimalProgressBar(
                 progress = fraction,
@@ -874,12 +890,30 @@ private fun EditBcvRateDialog(
 private fun AbonoBottomSheetContent(
     target: AbonoTarget,
     bcvRate: Double,
-    onConfirm: (Double, String) -> Unit,
+    onConfirm: (Long?, Double, String) -> Unit,
     onCancel: () -> Unit
 ) {
+    val goalItem = target.goalWithSubGoals
+    val currency = goalItem.currencyType
+    val pendingSubGoals = remember(goalItem) {
+        goalItem.subGoals.filter { (it.targetAmount - it.currentAmount) > 0.0001 }
+    }
+
+    var selectedSubGoalId by remember(target) { mutableStateOf(target.initialSubGoalId) }
     var amountText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
+
+    val activeSub = pendingSubGoals.firstOrNull { it.id == selectedSubGoalId }
+    val maxAllowed = if (activeSub != null) {
+        max(0.0, activeSub.targetAmount - activeSub.currentAmount)
+    } else {
+        goalItem.remainingAmount
+    }
+
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull()
+    val exceedsRemaining = parsedAmount != null && parsedAmount > maxAllowed + 0.0001
+    val isNonPositive = parsedAmount != null && parsedAmount <= 0.0
+    val isValidAmount = parsedAmount != null && parsedAmount > 0.0 && !exceedsRemaining && maxAllowed > 0.0001
 
     Column(
         modifier = Modifier
@@ -894,26 +928,116 @@ private fun AbonoBottomSheetContent(
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "${target.title} (${target.currency.code})",
+            text = if (activeSub != null) {
+                "${goalItem.goal.name} · ${activeSub.name} (${currency.code})"
+            } else {
+                "${goalItem.goal.name} (${currency.code})"
+            },
             color = TextSecondaryDark,
             fontSize = 13.sp
         )
+
+        // If composite goal, allow choosing between whole goal or a specific pending sub-goal
+        if (goalItem.hasSubGoals && pendingSubGoals.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Aplicar abono a:",
+                    color = TextSecondaryDark,
+                    fontSize = 12.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterPill(
+                        label = "Toda la meta",
+                        selected = selectedSubGoalId == null,
+                        accentColor = AccentEmerald,
+                        onClick = { selectedSubGoalId = null }
+                    )
+                    pendingSubGoals.forEach { sub ->
+                        FilterPill(
+                            label = sub.name,
+                            selected = selectedSubGoalId == sub.id,
+                            accentColor = AccentSky,
+                            onClick = { selectedSubGoalId = sub.id }
+                        )
+                    }
+                }
+                if (selectedSubGoalId == null) {
+                    Text(
+                        text = "Se distribuirá automáticamente en las sub-metas pendientes.",
+                        color = TextSecondaryDark,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        // Remaining info + one-tap fill exact remaining
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Máximo faltante: ${Formatters.formatMoney(maxAllowed, currency)}",
+                color = TextSecondaryDark,
+                fontSize = 12.sp
+            )
+            if (maxAllowed > 0.0001) {
+                Surface(
+                    onClick = {
+                        amountText = String.format(java.util.Locale.US, "%.2f", maxAllowed)
+                    },
+                    color = AccentEmerald.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = "Completar todo",
+                        color = AccentEmerald,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
             value = amountText,
             onValueChange = { amountText = it },
-            label = { Text("Monto (${target.currency.code})") },
+            label = { Text("Monto (${currency.code})") },
             singleLine = true,
+            isError = exceedsRemaining || isNonPositive,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth(),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = AccentEmerald,
                 unfocusedBorderColor = BorderDark,
+                errorBorderColor = PriorityHigh,
                 focusedTextColor = TextPrimaryDark,
                 unfocusedTextColor = TextPrimaryDark
             )
         )
-        if (parsedAmount != null && parsedAmount > 0.0) {
-            val eqLabel = if (target.currency == CurrencyType.BCV) {
+
+        if (exceedsRemaining) {
+            Text(
+                text = "No puedes colocar más de lo que falta (${Formatters.formatMoney(maxAllowed, currency)}).",
+                color = PriorityHigh,
+                fontSize = 12.sp
+            )
+        } else if (isNonPositive) {
+            Text(
+                text = "Ingresa un monto mayor a 0.",
+                color = PriorityHigh,
+                fontSize = 12.sp
+            )
+        } else if (parsedAmount != null && parsedAmount > 0.0) {
+            val eqLabel = if (currency == CurrencyType.BCV) {
                 "≈ $${Formatters.formatNumber(parsedAmount / bcvRate)} USD"
             } else {
                 "≈ Bs. ${Formatters.formatNumber(parsedAmount * bcvRate)}"
@@ -924,6 +1048,7 @@ private fun AbonoBottomSheetContent(
                 fontSize = 12.sp
             )
         }
+
         OutlinedTextField(
             value = noteText,
             onValueChange = { noteText = it },
@@ -950,12 +1075,18 @@ private fun AbonoBottomSheetContent(
                 Text("Cancelar", color = TextSecondaryDark)
             }
             Button(
-                onClick = { if (parsedAmount != null && parsedAmount > 0.0) onConfirm(parsedAmount, noteText) },
-                enabled = parsedAmount != null && parsedAmount > 0.0,
+                onClick = {
+                    if (isValidAmount && parsedAmount != null) {
+                        onConfirm(selectedSubGoalId, parsedAmount, noteText)
+                    }
+                },
+                enabled = isValidAmount,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AccentEmerald,
-                    contentColor = AccentEmeraldDarkText
+                    contentColor = AccentEmeraldDarkText,
+                    disabledContainerColor = TrackDark,
+                    disabledContentColor = TextSecondaryDark
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {

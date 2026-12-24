@@ -73,6 +73,7 @@ import com.metafija.app.ui.theme.AccentEmerald
 import com.metafija.app.ui.theme.AccentEmeraldDarkText
 import com.metafija.app.ui.theme.BackgroundDark
 import com.metafija.app.ui.theme.BorderDark
+import com.metafija.app.ui.theme.PriorityHigh
 import com.metafija.app.ui.theme.SurfaceDark
 import com.metafija.app.ui.theme.SurfaceInnerDark
 import com.metafija.app.ui.theme.TextPrimaryDark
@@ -87,7 +88,8 @@ import java.time.format.DateTimeFormatter
 private data class EditableSubGoalRow(
     val id: Long,
     val name: String,
-    val targetText: String
+    val targetText: String,
+    val savedText: String = ""
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,8 +131,8 @@ fun RegisterGoalScreen(
     var nextRowId by remember { mutableStateOf(3L) }
     val subGoalRows = remember {
         mutableStateListOf(
-            EditableSubGoalRow(1L, "", ""),
-            EditableSubGoalRow(2L, "", "")
+            EditableSubGoalRow(1L, "", "", ""),
+            EditableSubGoalRow(2L, "", "", "")
         )
     }
 
@@ -152,16 +154,34 @@ fun RegisterGoalScreen(
 
     val parsedSingleTarget = targetAmountText.replace(',', '.').toDoubleOrNull() ?: 0.0
     val parsedInitialSaved = initialSavedText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val singleSavedExceedsTarget = !isComposite && parsedSingleTarget > 0.0 && parsedInitialSaved > parsedSingleTarget
+    val singleSavedNegative = !isComposite && parsedInitialSaved < 0.0
+
+    val hasSubGoalOverflow = isComposite && subGoalRows.any { row ->
+        val t = row.targetText.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val s = row.savedText.replace(',', '.').toDoubleOrNull() ?: 0.0
+        s < 0.0 || (t > 0.0 && s > t)
+    }
+
     val parsedSubGoals = subGoalRows.mapNotNull { row ->
         val amount = row.targetText.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val saved = (row.savedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
         if (row.name.isNotBlank() && amount > 0.0) {
-            SubGoalDraft(name = row.name.trim(), targetAmount = amount)
+            SubGoalDraft(
+                name = row.name.trim(),
+                targetAmount = amount,
+                initialSaved = saved.coerceAtMost(amount)
+            )
         } else {
             null
         }
     }
     val subGoalsTotal = parsedSubGoals.sumOf { it.targetAmount }
-    val canSave = name.isNotBlank() && if (isComposite) parsedSubGoals.isNotEmpty() else parsedSingleTarget > 0.0
+    val canSave = name.isNotBlank() && if (isComposite) {
+        parsedSubGoals.isNotEmpty() && !hasSubGoalOverflow
+    } else {
+        parsedSingleTarget > 0.0 && !singleSavedExceedsTarget && !singleSavedNegative
+    }
 
     Scaffold(
         containerColor = BackgroundDark
@@ -534,46 +554,64 @@ fun RegisterGoalScreen(
 
             // Single Goal Amounts OR Sub-goals Editor
             if (!isComposite) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = targetAmountText,
-                        onValueChange = { targetAmountText = it },
-                        label = { Text("Monto objetivo") },
-                        placeholder = { Text("500") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentEmerald,
-                            unfocusedBorderColor = BorderDark,
-                            focusedContainerColor = SurfaceDark,
-                            unfocusedContainerColor = SurfaceDark,
-                            focusedTextColor = TextPrimaryDark,
-                            unfocusedTextColor = TextPrimaryDark
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = targetAmountText,
+                            onValueChange = { targetAmountText = it },
+                            label = { Text("Monto objetivo") },
+                            placeholder = { Text("500") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AccentEmerald,
+                                unfocusedBorderColor = BorderDark,
+                                focusedContainerColor = SurfaceDark,
+                                unfocusedContainerColor = SurfaceDark,
+                                focusedTextColor = TextPrimaryDark,
+                                unfocusedTextColor = TextPrimaryDark
+                            )
                         )
-                    )
-                    OutlinedTextField(
-                        value = initialSavedText,
-                        onValueChange = { initialSavedText = it },
-                        label = { Text("Ahorro inicial") },
-                        placeholder = { Text("0") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentEmerald,
-                            unfocusedBorderColor = BorderDark,
-                            focusedContainerColor = SurfaceDark,
-                            unfocusedContainerColor = SurfaceDark,
-                            focusedTextColor = TextPrimaryDark,
-                            unfocusedTextColor = TextPrimaryDark
+                        OutlinedTextField(
+                            value = initialSavedText,
+                            onValueChange = { initialSavedText = it },
+                            label = { Text("Ahorro inicial") },
+                            placeholder = { Text("0") },
+                            singleLine = true,
+                            isError = singleSavedExceedsTarget || singleSavedNegative,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AccentEmerald,
+                                unfocusedBorderColor = BorderDark,
+                                errorBorderColor = PriorityHigh,
+                                focusedContainerColor = SurfaceDark,
+                                unfocusedContainerColor = SurfaceDark,
+                                errorContainerColor = SurfaceDark,
+                                focusedTextColor = TextPrimaryDark,
+                                unfocusedTextColor = TextPrimaryDark
+                            )
                         )
-                    )
+                    }
+                    if (singleSavedExceedsTarget) {
+                        Text(
+                            text = "El ahorro inicial no puede superar el monto objetivo (${Formatters.formatMoney(parsedSingleTarget, selectedCurrency)}).",
+                            color = PriorityHigh,
+                            fontSize = 12.sp
+                        )
+                    } else if (singleSavedNegative) {
+                        Text(
+                            text = "El ahorro inicial no puede ser negativo.",
+                            color = PriorityHigh,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             } else {
                 Surface(
@@ -599,7 +637,7 @@ fun RegisterGoalScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    subGoalRows.add(EditableSubGoalRow(nextRowId++, "", ""))
+                                    subGoalRows.add(EditableSubGoalRow(nextRowId++, "", "", ""))
                                 }
                             ) {
                                 Icon(
@@ -613,56 +651,89 @@ fun RegisterGoalScreen(
                         }
 
                         subGoalRows.forEachIndexed { index, row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = row.name,
-                                    onValueChange = { subGoalRows[index] = row.copy(name = it) },
-                                    placeholder = { Text("Artículo", fontSize = 12.sp) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1.4f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AccentEmerald,
-                                        unfocusedBorderColor = BorderDark,
-                                        focusedContainerColor = SurfaceInnerDark,
-                                        unfocusedContainerColor = SurfaceInnerDark,
-                                        focusedTextColor = TextPrimaryDark,
-                                        unfocusedTextColor = TextPrimaryDark
-                                    )
-                                )
-                                OutlinedTextField(
-                                    value = row.targetText,
-                                    onValueChange = { subGoalRows[index] = row.copy(targetText = it) },
-                                    placeholder = { Text("Costo", fontSize = 12.sp) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AccentEmerald,
-                                        unfocusedBorderColor = BorderDark,
-                                        focusedContainerColor = SurfaceInnerDark,
-                                        unfocusedContainerColor = SurfaceInnerDark,
-                                        focusedTextColor = TextPrimaryDark,
-                                        unfocusedTextColor = TextPrimaryDark
-                                    )
-                                )
-                                if (subGoalRows.size > 1) {
-                                    IconButton(
-                                        onClick = { subGoalRows.removeAt(index) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Quitar sub-meta",
-                                            tint = TextSecondaryDark,
-                                            modifier = Modifier.size(18.dp)
+                            val rowTarget = row.targetText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                            val rowSaved = row.savedText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                            val rowOverflow = rowSaved < 0.0 || (rowTarget > 0.0 && rowSaved > rowTarget)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = row.name,
+                                        onValueChange = { subGoalRows[index] = row.copy(name = it) },
+                                        placeholder = { Text("Artículo", fontSize = 12.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1.4f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = AccentEmerald,
+                                            unfocusedBorderColor = BorderDark,
+                                            focusedContainerColor = SurfaceInnerDark,
+                                            unfocusedContainerColor = SurfaceInnerDark,
+                                            focusedTextColor = TextPrimaryDark,
+                                            unfocusedTextColor = TextPrimaryDark
                                         )
+                                    )
+                                    OutlinedTextField(
+                                        value = row.targetText,
+                                        onValueChange = { subGoalRows[index] = row.copy(targetText = it) },
+                                        placeholder = { Text("Costo", fontSize = 12.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = AccentEmerald,
+                                            unfocusedBorderColor = BorderDark,
+                                            focusedContainerColor = SurfaceInnerDark,
+                                            unfocusedContainerColor = SurfaceInnerDark,
+                                            focusedTextColor = TextPrimaryDark,
+                                            unfocusedTextColor = TextPrimaryDark
+                                        )
+                                    )
+                                    if (subGoalRows.size > 1) {
+                                        IconButton(
+                                            onClick = { subGoalRows.removeAt(index) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Quitar sub-meta",
+                                                tint = TextSecondaryDark,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
+                                }
+                                OutlinedTextField(
+                                    value = row.savedText,
+                                    onValueChange = { subGoalRows[index] = row.copy(savedText = it) },
+                                    placeholder = { Text("Abono inicial opcional (máx. el costo)", fontSize = 11.sp) },
+                                    singleLine = true,
+                                    isError = rowOverflow,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = AccentEmerald,
+                                        unfocusedBorderColor = BorderDark,
+                                        errorBorderColor = PriorityHigh,
+                                        focusedContainerColor = SurfaceInnerDark,
+                                        unfocusedContainerColor = SurfaceInnerDark,
+                                        errorContainerColor = SurfaceInnerDark,
+                                        focusedTextColor = TextPrimaryDark,
+                                        unfocusedTextColor = TextPrimaryDark
+                                    )
+                                )
+                                if (rowOverflow) {
+                                    Text(
+                                        text = "El abono inicial no puede superar el costo de esta sub-meta.",
+                                        color = PriorityHigh,
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                         }

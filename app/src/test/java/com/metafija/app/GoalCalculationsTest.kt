@@ -83,4 +83,24 @@ class GoalCalculationsTest {
         assertEquals("Faltan 45d", future.label)
         assertFalse(future.isUrgent)
     }
+
+    @Test
+    fun completedGoalHasZeroRemainingAndCapsProgressAt100() {
+        val goal = GoalWithSubGoals(
+            goal = GoalEntity(
+                id = 3,
+                name = "Audífonos",
+                category = "Electrónica",
+                currency = "USD",
+                priority = "Baja",
+                targetAmount = 120.0,
+                currentAmount = 120.0,
+                isComposite = false
+            ),
+            subGoals = emptyList()
+        )
+        assertEquals(0.0, goal.remainingAmount, 0.001)
+        assertEquals(100, goal.progressPercent)
+        assertTrue(goal.isCompleted)
+    }
 }
